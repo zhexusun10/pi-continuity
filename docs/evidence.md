@@ -39,6 +39,7 @@ Inspected published artifacts are version-pinned, not moving `main`:
 - [Agent lifecycle and queue selection](https://unpkg.com/@earendil-works/pi-agent-core@1.5.2/dist/agent.js).
 - [Core error hard-exits and truncated-tool execution protection](https://unpkg.com/@earendil-works/pi-agent-core@1.5.2/dist/agent-loop.js).
 - [Native transient error classifier](https://unpkg.com/@earendil-works/pi-ai@1.5.2/dist/utils/retry.js).
+- [pi-usage read-only usage API v1 (0.73.0)](https://unpkg.com/@narumitw/pi-usage@0.73.0/docs/api/usage-v1.md).
 
 ### Error recovery and cancellation
 
@@ -60,7 +61,7 @@ A context edit replaces content or omits a projected contribution without changi
 
 The parser in `lib/retry-delay.ts` is extension policy, not a claim that every provider emits these formats. Synthetic fixtures cover the user-reported `cooldown: ...s`, `h`/`s`/`min`/`miutes`, related aliases, fractions, compounds, explicit fields, and numeric/date Retry-After. Several valid hints use the longest delay. Invalid/unrelated values are not inferred from arbitrary numbers.
 
-A recognized usage limit without valid guidance polls every 10 minutes, initially for at most 5 hours / 30 attempts; after an exhausted window, later windows use 5 h 20 min / 32 attempts. These are bounded policy windows, not measured provider reset guarantees.
+A recognized usage limit without valid guidance polls every 10 minutes, initially for at most 5 hours / 30 attempts; after an exhausted window, later windows use 5 h 20 min / 32 attempts. When an installed `pi-usage` service answers `usage:query:v1`, its exhausted chat-quota bucket reset (latest among percent/count buckets, excluding MCP/spend buckets and capped at 40 days) is used instead; no service, unsupported/unavailable results, timeouts, protocol errors, and missing buckets fall back to polling. These are bounded policy windows, not measured provider reset guarantees.
 
 ## Deterministic validation
 
@@ -69,7 +70,7 @@ The current suite uses a real **Pi 1.5.2 AgentSession** and in-memory faux provi
 - `tests/extension.test.ts`: at-cap baseline, output shapes, native-first retry, no prompt injection, tool-tail behavior, history/projection safety, legacy cleanup, extension composition, and budgets.
 - `tests/terminated.test.ts`: `terminated`/thrown errors, native-first ordering, bounded fallback, cancellation, raw usage/history, and safe queued input.
 - `tests/error-recovery.test.ts`: generic/missing/unknown errors, independent/shared caps, terminal exclusions, reasoning-only responses, cancellation, and earlier boundary decisions.
-- `tests/usage-limit.test.ts` and `tests/retry-delay.test.ts`: virtual long waits, format parsing, rounding, malformed values, no early native 429 retry, zero-duration bounds, polling windows, and cancellation.
+- `tests/usage-limit.test.ts`, `tests/retry-delay.test.ts`, and `tests/usage-reset.test.ts`: virtual long waits, format parsing, rounding, malformed values, no early native 429 retry, zero-duration bounds, polling windows, optional pi-usage protocol happy/fallback/timeout/cancellation/budget paths, quota classification, and cancellation.
 - `tests/live-backoff.test.ts`: SDK abort without advancing the backoff clock, exhausted-native cancellation, steering/follow-up races, no partial/signature/tool-argument injection, and off behavior.
 - `tests/review-regressions.test.ts`: status/cancellation classification, deprecated helper bounds, fail-closed configuration, projection redactions, legacy cleanup, and native truncated-tool continuation after zero/exhausted extension budgets.
 - Isolated offline source/tarball RPC installation and `/pi-continuity` command loading; package manifest review excludes development dependencies, credentials, workspaces, and transcripts.

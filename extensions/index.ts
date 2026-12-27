@@ -313,16 +313,14 @@ export default function piContinuity(pi: ExtensionAPI): void {
           const resetDelayMs = await resolveUsageReset(ctx);
           if (last !== turn || turn.inputInterrupted || ctx.signal?.aborted || !options.enabled ||
             ctx.hasPendingMessages()) return;
-          if (resetDelayMs !== undefined) {
-            if (reserve(reason, ctx)) {
-              const waitMs = resetDelayMs + USAGE_RESET_SLACK_MS;
-              if (ctx.hasUI) ctx.ui.notify(
-                `pi-continuity: usage reset from pi-usage; waiting ${formatDelayMs(waitMs)} before continuing.`, "warning",
-              );
-              turn.usageWaitCompleted = await waitAtTurnEnd(turn, waitMs,
-                `continuity: usage limit; reset in ${formatDelayMs(waitMs)}`, ctx);
-              if (last !== turn || ctx.signal?.aborted || !options.enabled) return;
-            }
+          if (resetDelayMs !== undefined && reserve(reason, ctx)) {
+            const waitMs = resetDelayMs + USAGE_RESET_SLACK_MS;
+            if (ctx.hasUI) ctx.ui.notify(
+              `pi-continuity: usage reset from pi-usage; waiting ${formatDelayMs(waitMs)} before continuing.`, "warning",
+            );
+            turn.usageWaitCompleted = await waitAtTurnEnd(turn, waitMs,
+              `continuity: usage limit; reset in ${formatDelayMs(waitMs)}`, ctx);
+            if (last !== turn || ctx.signal?.aborted || !options.enabled) return;
           } else {
             const pollDelayMs = scheduleUsagePoll(ctx);
             if (pollDelayMs !== undefined) {

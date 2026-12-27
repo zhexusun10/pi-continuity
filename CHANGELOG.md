@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Optional read-only `pi-usage` reset lookup through the public `usage:query:v1` event. Recognized usage limits without numeric guidance wait for the latest exhausted chat-quota bucket reset (excluding MCP/spend buckets, capped at 40 days), then continue; missing service, unsupported/unavailable results, timeouts, protocol errors, missing buckets, and exhausted budget fall back to bounded polling.
+- Recognize Chinese GLM `1308/1310/1316-1321` quota errors, Kimi HTTP 403 weekly usage limits, and OpenCode Go `GoUsageLimitError` while keeping auth, safety, validation, context-overflow, and recharge/balance errors terminal.
+- Virtual-clock tests for pi-usage happy path, unavailable/rejected/timeout fallback, cancellation, disabled recovery, budget fallback, and quota classification.
+
 ## [0.5.0] - 2026-11-13
 
 ### Added

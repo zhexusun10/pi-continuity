@@ -9,6 +9,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
  */
 export const USAGE_QUERY_TIMEOUT_MS = 15_000;
 export const USAGE_RESET_SLACK_MS = 5_000;
+export const MAX_USAGE_RESET_MS = 40 * 24 * 60 * 60 * 1000;
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -20,11 +21,19 @@ function finiteNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
+function isChatQuotaBucket(item: Record<string, unknown>): boolean {
+  if (item.unit !== "percent" && item.unit !== "count") return false;
+  const id = typeof item.id === "string" ? item.id.toLowerCase() : "";
+  const label = typeof item.label === "string" ? item.label.toLowerCase() : "";
+  return !id.includes("mcp") && !label.includes("mcp");
+}
+
 function exhaustedBucketResetAt(bucket: unknown, now: number): number | undefined {
   const item = asRecord(bucket);
-  if (!item) return undefined;
+  if (!item || !isChatQuotaBucket(item)) return undefined;
   const resetsAt = finiteNumber(item.resetsAt);
-  if (resetsAt === undefined || resetsAt <= now) return undefined;
+  if (resetsAt === undefined || !Number.isSafeInteger(resetsAt) || resetsAt <= now ||
+    resetsAt - now > MAX_USAGE_RESET_MS) return undefined;
   const used = finiteNumber(item.used);
   const limit = finiteNumber(item.limit);
   const remaining = finiteNumber(item.remaining);

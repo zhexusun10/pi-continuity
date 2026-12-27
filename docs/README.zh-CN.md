@@ -66,6 +66,8 @@ JSON 字段如 `retry_after`、`retryAfterMs`、`cooldown_seconds`、`retry_afte
 
 明确时间的恢复计入总预算，不占 stream 子预算，也不被 10 秒 stream 上限截短。只有已识别的用量限额缺少有效时间时，才走有界 10 分钟轮询；轮询有独立窗口，不占总恢复次数。`--continuity=false` 或 `--continuity-max-resumes=0` 关闭这两条路径。认证、安全和上下文错误不会因 cooldown 提示而恢复；无有效时间提示的 billing/quota 耗尽保持终态。
 
+可选 `pi-usage` 集成：若安装了只读 `pi-usage` 扩展，本扩展通过公开事件 `usage:query:v1`（pi-usage 0.73.0 协议）查询当前 provider 的用量报告，在所有已耗尽的聊天配额 bucket 中取最晚的 `resetsAt`，等待该时间后再续接。不新增依赖或 import；未安装、unsupported、超时、协议异常或没有可用 bucket 时静默回退上述 10 分钟轮询。聊天配额以外的 `mcp-*` 桶和 usd/currency 消费桶不参与 reset 选择。中文 GLM `1308/1310/1316-1321`、Kimi HTTP 403 周限额与 OpenCode Go `GoUsageLimitError` 也按用量限额识别，但认证、安全、上下文超限、充值/余额不足等仍保持终态。
+
 保持 Pi 运行；重启/reload 不恢复计时器。`/pi-continuity status` 显示剩余时间和轮询进度。
 
 ## 控制项

@@ -44,7 +44,7 @@ function httpErrorStatus(error: string): number | undefined {
 }
 
 const PERMANENT_ERROR = [
-  /unauthori[sz]ed|forbidden|authentication/i,
+  /unauthori[sz]ed|authentication/i,
   /(?:invalid|missing|no)[\s_-]*(?:api[\s_-]*)?key\b|permission.?denied/i,
   /(?:access[\s_-]*|refresh[\s_-]*|auth[\s_-]*)token[\s_-]*(?:has[\s_-]*)?(?:expired|invalid|revoked)/i,
   /(?:expired|invalid|revoked)[\s_-]*(?:access|refresh|auth)[\s_-]*token/i,
@@ -72,8 +72,9 @@ const PERMANENT_ERROR = [
   /\b(?:CERT_HAS_EXPIRED|CERT_NOT_YET_VALID|CERT_REVOKED|CERT_UNTRUSTED|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_VERIFY_LEAF_SIGNATURE|ERR_TLS_CERT_ALTNAME_INVALID)\b/,
   /\bx509:/i,
 ];
-const TERMINAL_ACCOUNT_ERROR = /insufficient_quota|quota.?exceeded|out of budget|billing|available balance/i;
-const USAGE_LIMIT_ERROR = /usage.?limit|使用上限|使用限额|额度.{0,8}(?:用完|上限|耗尽)|(?:达到|超出).{0,12}(?:限额|配额|额度)|(?:限额|配额|额度).{0,16}(?:重置|用尽|耗尽)|["']?code["']?\s*[:=]\s*["']?(?:1308|1310|1316|1317)(?![0-9])/i;
+const FORBIDDEN_ERROR = /forbidden/i;
+const TERMINAL_ACCOUNT_ERROR = /insufficient_quota|quota.?exceeded|out of budget|billing|available balance|充值|欠费|余额/i;
+const USAGE_LIMIT_ERROR = /usage.?limit|使用上限|使用限额|额度.{0,8}(?:用完|上限|耗尽)|配额.{0,8}(?:用完|上限|耗尽)|(?:达到|超出).{0,12}(?:套餐|计划|调用|使用).{0,4}(?:上限|限额|配额|额度)|(?:限额|配额|额度).{0,16}(?:重置|用尽|耗尽)|(?<![a-z_])["']?code["']?\s*[:=]\s*["']?(?:1308|1310|1316|1317|1318|1319|1320|1321)(?![0-9])/i;
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
 const WAIT_POLL_MS = 1_000;
 
@@ -140,9 +141,11 @@ export function recoveryReason(message: AssistantMessage): RecoveryReason | unde
     const status = httpErrorStatus(error);
     const usageLimit = USAGE_LIMIT_ERROR.test(error);
     // A 403 that explicitly reports quota/usage exhaustion is a limit, not auth failure.
+    // Only the HTTP "forbidden" wording is offset; auth/safety/validation errors still win.
     const quotaForbidden = status === 403 && usageLimit;
     if ((status !== undefined && PERMANENT_HTTP_STATUS.has(status) && !quotaForbidden) ||
-      (PERMANENT_ERROR.some((pattern) => pattern.test(error)) && !quotaForbidden)) return undefined;
+      PERMANENT_ERROR.some((pattern) => pattern.test(error)) ||
+      (FORBIDDEN_ERROR.test(error) && !quotaForbidden)) return undefined;
     if (retryDelayMs(error) !== undefined) return "usage-limit";
     if (TERMINAL_ACCOUNT_ERROR.test(error)) return undefined;
     // Subscription usage limits without an advertised reset fall back to bounded polling.
