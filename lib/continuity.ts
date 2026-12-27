@@ -8,6 +8,7 @@ export type RecoveryReason = "truncation" | "stream-error" | "unknown-error" | "
 export interface ContinuityOptions {
   enabled: boolean;
   maxResumes: number;
+  usageLookup: boolean;
   streamRetries: number;
   unknownRetries: number;
   streamDelayMs: number;
@@ -25,7 +26,7 @@ export const DEFAULT_UNKNOWN_RETRIES = 2;
 export const DEFAULT_STREAM_DELAY_MS = 5_000;
 export const EXTENDED_STREAM_DELAY_MS = 10_000;
 export const DEFAULT_OPTIONS: Readonly<ContinuityOptions> = Object.freeze({
-  enabled: true, maxResumes: 16, streamRetries: DEFAULT_STREAM_RETRIES, unknownRetries: DEFAULT_UNKNOWN_RETRIES,
+  enabled: true, maxResumes: 16, usageLookup: true, streamRetries: DEFAULT_STREAM_RETRIES, unknownRetries: DEFAULT_UNKNOWN_RETRIES,
   streamDelayMs: DEFAULT_STREAM_DELAY_MS,
   checkpointMaxChars: DEFAULT_CHECKPOINT_MAX_CHARS, toolTail: true,
 });
@@ -44,7 +45,7 @@ function httpErrorStatus(error: string): number | undefined {
 }
 
 const PERMANENT_ERROR = [
-  /unauthori[sz]ed|authentication/i,
+  /unauthori[sz]ed|authentication|access[\s_-]*denied|(?:insufficient|missing)[\s_-]*(?:permissions?|scope)|do(?:es)? not have permission/i,
   /(?:invalid|missing|no)[\s_-]*(?:api[\s_-]*)?key\b|permission.?denied/i,
   /(?:access[\s_-]*|refresh[\s_-]*|auth[\s_-]*)token[\s_-]*(?:has[\s_-]*)?(?:expired|invalid|revoked)/i,
   /(?:expired|invalid|revoked)[\s_-]*(?:access|refresh|auth)[\s_-]*token/i,
@@ -73,8 +74,11 @@ const PERMANENT_ERROR = [
   /\bx509:/i,
 ];
 const FORBIDDEN_ERROR = /forbidden/i;
-const TERMINAL_ACCOUNT_ERROR = /insufficient_quota|quota.?exceeded|out of budget|billing|available balance|充值|欠费|余额/i;
-const USAGE_LIMIT_ERROR = /usage.?limit|使用上限|使用限额|额度.{0,8}(?:用完|上限|耗尽)|配额.{0,8}(?:用完|上限|耗尽)|(?:达到|超出).{0,12}(?:套餐|计划|调用|使用).{0,4}(?:上限|限额|配额|额度)|(?:限额|配额|额度).{0,16}(?:重置|用尽|耗尽)|(?<![a-z_])["']?code["']?\s*[:=]\s*["']?(?:1308|1310|1316|1317|1318|1319|1320|1321)(?![0-9])/i;
+const TERMINAL_ACCOUNT_ERROR = /insufficient_quota|quota.?exceeded|out of budget|billing|available balance/i;
+const GLM_ACCOUNT_CODE = /(?<![a-z_])["']?code["']?\s*[:=]\s*["']?(1113|1308|1310|131[6-9]|132[01])(?=["'\s,}\]]|$)/i;
+const USAGE_LIMIT_ERROR = /usage.?limit|使用上限|使用限额|额度.{0,8}(?:用完|上限|耗尽)|配额.{0,8}(?:用完|上限|耗尽)|(?:达到|超出).{0,12}(?:套餐|计划|调用|使用).{0,4}(?:上限|限额|配额|额度)|(?:限额|配额|额度).{0,16}(?:重置|用尽|耗尽)/i;
+// Mere mentions (e.g. a denied usage_limits scope) must not bypass a 403.
+const EXPLICIT_403_LIMIT = /\b(?:reached|exceeded|exhausted|hit)\b[^.;\n]{0,64}\busage[ _-]limit\b|usage[ _-]limit[ _-](?:(?:has been|is|was) )?(?:reached|exceeded|exhausted)\b|(?:达到|超出).{0,16}使用(?:上限|限额)/i;
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
 const WAIT_POLL_MS = 1_000;
 
@@ -139,17 +143,17 @@ export function recoveryReason(message: AssistantMessage): RecoveryReason | unde
     const error = typeof message.errorMessage === "string" ? message.errorMessage.trim() : "";
     if (isContextOverflow(message)) return undefined; // Pi owns compact-and-retry.
     const status = httpErrorStatus(error);
-    const usageLimit = USAGE_LIMIT_ERROR.test(error);
-    // A 403 that explicitly reports quota/usage exhaustion is a limit, not auth failure.
-    // Only the HTTP "forbidden" wording is offset; auth/safety/validation errors still win.
-    const quotaForbidden = status === 403 && usageLimit;
+    const glmCode = GLM_ACCOUNT_CODE.exec(error)?.[1];
+    const quotaForbidden = status === 403 && EXPLICIT_403_LIMIT.test(error);
     if ((status !== undefined && PERMANENT_HTTP_STATUS.has(status) && !quotaForbidden) ||
       PERMANENT_ERROR.some((pattern) => pattern.test(error)) ||
       (FORBIDDEN_ERROR.test(error) && !quotaForbidden)) return undefined;
+    // GLM 1316/1317: the subscription resets; only pay-as-you-go overage lacks funds.
+    if (glmCode === "1113" || /充值|欠费/.test(error)) return undefined;
+    if (/余额|insufficient balance/i.test(error) && glmCode !== "1316" && glmCode !== "1317") return undefined;
     if (retryDelayMs(error) !== undefined) return "usage-limit";
     if (TERMINAL_ACCOUNT_ERROR.test(error)) return undefined;
-    // Subscription usage limits without an advertised reset fall back to bounded polling.
-    if (usageLimit) return "usage-limit";
+    if (glmCode || USAGE_LIMIT_ERROR.test(error)) return "usage-limit";
     if (OUTPUT_TRUNCATION.some((pattern) => pattern.test(error))) return "truncation";
     if ((status !== undefined && ([408, 409, 425, 429].includes(status) || status >= 500)) ||
       isRetryableAssistantError(message) || TRANSIENT_ERROR.some((pattern) => pattern.test(error))) return "stream-error";

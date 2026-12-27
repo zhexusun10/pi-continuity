@@ -34,7 +34,7 @@ pi install git:github.com/zhexusun10/pi-continuity
 | stream 失败，包括 `terminated` / `TypeError: terminated` | 等待后先让原生 retry 处理；耗尽后才安排有预算的 fallback。 |
 | `Error: {"detail":"Bad Request"}`、空错误信息及未知错误 | 默认最多额外恢复 **2 次**，同时占用 stream 和总预算；先排除明确终态原因。 |
 | 明确 cooldown / 重试时间 | 等待指定时长，再交给原生 retry 或 settlement fallback。 |
-| 用量限额没有有效重置时间 | 每 10 分钟轮询，首个窗口最多 5 小时 / 30 次；某个窗口放弃后，后续窗口为 5 小时 20 分 / 32 次。 |
+| 用量限额没有有效重置时间 | 优先查询可选的 pi-usage；没有可用结果时每 10 分钟轮询，首个窗口最多 5 小时 / 30 次；某个窗口放弃后，后续窗口为 5 小时 20 分 / 32 次。 |
 | 成功但为空，或只有思考、没有可见回答/工具调用 | 使用 stream 共享预算恢复。 |
 | 工具结果已完成，但任务终止在工具调用 | 保留已完成的结果，在 settlement 请求下一轮，不重新执行工具。 |
 
@@ -64,9 +64,11 @@ JSON 字段如 `retry_after`、`retryAfterMs`、`cooldown_seconds`、`retry_afte
 
 若出现多个有效提示，取最长等待。`~`、`≈`、`about`、`approximately` 增加最小已声明单位的一半作为取整余量：`~2 min` 加 30 秒，`~2 s` 加 500 毫秒；保留原先 Codex `Try again in ~N min.` 的 30 秒余量。负数、NaN/Infinity、不安全数值、科学计数法、损坏的组合和月份等不支持的单位不解析，也不把 timeout、请求 ID 或普通输出中的数字当重试时间。
 
-明确时间的恢复计入总预算，不占 stream 子预算，也不被 10 秒 stream 上限截短。只有已识别的用量限额缺少有效时间时，才走有界 10 分钟轮询；轮询有独立窗口，不占总恢复次数。`--continuity=false` 或 `--continuity-max-resumes=0` 关闭这两条路径。认证、安全和上下文错误不会因 cooldown 提示而恢复；无有效时间提示的 billing/quota 耗尽保持终态。
+明确时间的恢复计入总预算，不占 stream 子预算，也不被 10 秒 stream 上限截短。只有已识别的用量限额缺少有效时间，且没有可用的 pi-usage 重置时间时，才走有界 10 分钟轮询；轮询有独立窗口，不占总恢复次数。`--continuity=false` 或 `--continuity-max-resumes=0` 关闭这两条路径。认证、安全和上下文错误不会因 cooldown 提示而恢复；无有效时间提示的 billing/quota 耗尽保持终态。
 
-可选 `pi-usage` 集成：若安装了只读 `pi-usage` 扩展，本扩展通过公开事件 `usage:query:v1`（pi-usage 0.73.0 协议）查询当前 provider 的用量报告，在所有已耗尽的聊天配额 bucket 中取最晚的 `resetsAt`，等待该时间后再续接。不新增依赖或 import；未安装、unsupported、超时、协议异常或没有可用 bucket 时静默回退上述 10 分钟轮询。聊天配额以外的 `mcp-*` 桶和 usd/currency 消费桶不参与 reset 选择。中文 GLM `1308/1310/1316-1321`、Kimi HTTP 403 周限额与 OpenCode Go `GoUsageLimitError` 也按用量限额识别，但认证、安全、上下文超限、充值/余额不足等仍保持终态。
+**可选 pi-usage 集成（默认开启）**：单独安装 [`@narumitw/pi-usage`](https://www.npmjs.com/package/@narumitw/pi-usage) 后，如果错误里没有有效等待时间且还有定时恢复预算，本扩展通过公开事件 `usage:query:v1` 请求只读刷新。这可能由 pi-usage 向服务商查询用量，不引入运行时依赖。使用 `--continuity-usage-lookup=false` 或 `/pi-continuity usage off` 可单独关闭查询，不影响原有冷却等待和轮询，也不修改 pi-usage 自身的设置。
+
+只接受当前服务商的有效报告，在适用于当前模型且已耗尽的聊天配额中取最晚重置时间，排除其他模型、MCP 和消费额度。每次查询得到的等待最长 **30 天**（含最多 5 秒余量）。未安装、查询超时（15 秒）、报告无效、模型分组不明确或重置时间超过 30 天时，回退到有界轮询。切换模型或上下文失效时取消旧任务的恢复，不转入轮询。支持中文 GLM `1308/1310/1316–1321`、Kimi 明确表示周额度耗尽的 HTTP 403，以及带有重试时间的 OpenCode Go 限额。普通 403 权限错误和账户欠费不触发恢复；GLM 1316/1317 表示仅超额付费余额不足，订阅额度仍会重置。
 
 保持 Pi 运行；重启/reload 不恢复计时器。`/pi-continuity status` 显示剩余时间和轮询进度。
 
@@ -74,13 +76,15 @@ JSON 字段如 `retry_after`、`retryAfterMs`、`cooldown_seconds`、`retry_afte
 
 ```text
 /pi-continuity [status|on|off]
+/pi-continuity usage [on|off]
 ```
 
-状态不打印 partial 内容。参数校验失败后，`on` 不能绕过保护；必须修正配置再 reload。关闭恢复不删除历史，也不修改 Pi 原生 retry 设置。
+状态显示查询开关，不打印 partial 内容。`usage off` 会取消正在进行的查询或据此安排的等待，不自动续接；`usage on` 恢复查询。开关只对当前会话生效，重载后恢复启动参数。参数校验失败后，`on` 不能绕过保护；必须修正配置再 reload。关闭恢复不删除历史，也不修改 Pi 原生 retry 设置。
 
 | 参数 | 默认值 | 含义 |
 | --- | ---: | --- |
 | `--continuity` | `true` | 显式 `--continuity=false` 关闭恢复。 |
+| `--continuity-usage-lookup` | `true` | 设为 `false` 单独关闭 pi-usage 查询。 |
 | `--continuity-max-resumes` | `16` | 每条真实用户请求的总恢复上限；`0` 关闭，`unlimited` 移除总上限。 |
 | `--continuity-stream-retries` | `12` | stream/空响应/未知错误共享子上限；默认前 3 次 5 秒，其后 9 次 10 秒。 |
 | `--continuity-unknown-retries` | `2` | 未诊断错误的独立子上限，仍受 stream/总预算约束；`0` 禁用此兜底。 |

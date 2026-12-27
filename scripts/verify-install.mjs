@@ -31,7 +31,7 @@ try {
     if (result.status !== 0) throw Error(result.stderr || result.stdout || String(result.error));
     if (args[0] === "list" && !sourceCandidates.some((candidate) => result.stdout.includes(candidate))) throw Error("Installed source is absent from pi list.");
   }
-  child = spawn(process.execPath, [cli, "--mode", "rpc", "--no-session", "--offline", "--no-approve", "--continuity=false", "--continuity-tool-tail=false"], { env, cwd: root });
+  child = spawn(process.execPath, [cli, "--mode", "rpc", "--no-session", "--offline", "--no-approve", "--continuity=false", "--continuity-usage-lookup=false", "--continuity-tool-tail=false"], { env, cwd: root });
   let buffer = "", errors = "";
   child.stderr.on("data", (data) => { errors += data; });
   const loaded = await new Promise((resolveResult, reject) => {
