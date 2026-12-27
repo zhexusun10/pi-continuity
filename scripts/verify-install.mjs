@@ -7,7 +7,6 @@ import { once } from "node:events";
 
 // Uses an isolated config, never submits a model prompt, and works before npm publication.
 const requestedSource = process.argv[2] ?? resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const bundle = process.argv.includes("--bundle");
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"))), "..");
 const manifest = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8"));
 const cli = resolve(packageRoot, typeof manifest.bin === "string" ? manifest.bin : manifest.bin.pi);
@@ -23,8 +22,7 @@ const env = {
   ...process.env, PI_CODING_AGENT_DIR: join(root, "agent"), PI_PACKAGE_DIR: packageRoot,
   PI_OFFLINE: "1", npm_config_ignore_scripts: "true",
 };
-// The RPC process loads third-party code in the bundle. Never inherit provider
-// keys, user settings, or npm credentials from a developer or CI environment.
+// Never pass provider keys, user settings or npm credentials to the RPC process.
 const rpcEnv = {
   ...Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     /^(systemroot|comspec|path|pathext|windir|tmp|temp|systemdrive)$/i.test(key))),
@@ -61,16 +59,15 @@ try {
           clearTimeout(timer);
           const names = result.data?.commands?.map((command) => command.name) ?? [];
           const count = (name) => names.filter((candidate) => candidate === name).length;
-          if (!result.success || count("pi-continuity") !== 1 || count("usage") !== Number(bundle) ||
-            (bundle && count("fast") !== 1)) {
-            reject(Error(`Unexpected commands for ${bundle ? "bundle" : "standalone"}: ${names.join(", ")}. ${errors}`));
+          if (!result.success || count("pi-continuity") !== 1 || count("usage") !== 0 || count("fast") !== 0) {
+            reject(Error(`Unexpected commands for pi-continuity: ${names.join(", ")}. ${errors}`));
           } else resolveResult();
         }
       }
     });
     child.stdin.write(JSON.stringify({ type: "get_commands", id: "verify-continuity" }) + "\n");
   });
-  console.log(`PASS: ${requestedSource} installs and loads /pi-continuity${bundle ? ", /usage, /fast" : " alone"} in offline RPC mode (Pi ${manifest.version}).`);
+  console.log(`PASS: ${requestedSource} installs and loads /pi-continuity alone in offline RPC mode (Pi ${manifest.version}).`);
 } finally {
   if (child && child.exitCode === null && child.signalCode === null) {
     const closed = once(child, "close");

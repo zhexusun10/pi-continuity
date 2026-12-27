@@ -158,7 +158,7 @@ npm run release:check
 pi -e .
 ```
 
-`npm run release:check` runs type checks, tests, offline loading and package checks for the standalone release and an unpublished bundle preview. It writes verified tarballs and their SHA-256 checksums to `dist/` without publishing.
+`npm run release:check` runs type checks, tests, offline loading and packaging checks. It writes the verified pi-continuity tarball and its SHA-256 checksum to `dist/` without publishing.
 
 `npm run pi:latest` resolves the npm `latest` tags for the Pi peers in this checkout and prints the versions under test. It does not modify the lockfile or update a global Pi installation. To reproduce the lockfile snapshot instead, use `npm ci --ignore-scripts` without the refresh step.
 

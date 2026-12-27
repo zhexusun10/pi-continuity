@@ -10,7 +10,7 @@ npm run release:check
 
 Use `npm run pi:latest` before checks to test against the current npm release without saving a Pi version to the manifest or lockfile. To reproduce a locked run, use `npm ci --ignore-scripts` instead of the first two commands. Record the resolved Pi versions when reporting results.
 
-The release check builds and verifies both editions under `dist/`. Edit recovery code only in the root `extensions/` and `lib/` directories. `packages/bundle/` holds packaging metadata and third-party notices, not a second copy of the extension. See [Releasing](docs/releasing.md) for updating the bundle lockfile and checking tarballs.
+The release check builds and verifies only the standalone pi-continuity tarball under `dist/`. If adding runtime files, update the release allowlist in `scripts/pack-release.mjs`. See [Releasing](docs/releasing.md) for the full checklist.
 
 Keep the runtime extension free of direct network/filesystem access, telemetry, and core patches. Pi owns model requests, tool execution, and session persistence. Use public actionable boundaries; do not hide failures by changing stopReason to a successful value.
 

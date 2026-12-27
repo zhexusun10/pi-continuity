@@ -121,7 +121,7 @@ npm run release:check
 pi -e .
 ```
 
-`npm run release:check` 执行类型检查、离线测试、加载验证，并构建正式包与未发布的一体化预览包，将验证后的压缩包及 SHA-256 校验值放到 `dist/`，不会自动发布。
+`npm run release:check` 执行类型检查、离线测试、加载验证和打包检查。`dist/` 下只生成 pi-continuity 的压缩包及其 SHA-256 校验文件，不会自动发布。
 
 `npm run pi:latest` 按 npm 的 `latest` 标签在当前仓库安装并打印实际测试的 Pi 版本，不改写锁文件，也不升级全局 Pi。若需复现锁文件快照，改用 `npm ci --ignore-scripts` 并跳过刷新步骤。
 
