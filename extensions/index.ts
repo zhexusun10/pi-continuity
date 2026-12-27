@@ -8,6 +8,7 @@ import {
   formatDelayMs, parseBoolean, parseCount, recoveryReason, retryDelayMs, streamDelay, usesStreamBudget, waitForBackoff,
   type ContinuityOptions, type RecoveryReason,
 } from "../lib/continuity.ts";
+import { queryUsageReset, USAGE_RESET_SLACK_MS } from "../lib/usage-reset.ts";
 
 interface LastTurn {
   message: AssistantMessage;
@@ -176,6 +177,25 @@ export default function piContinuity(pi: ExtensionAPI): void {
     return Math.min(USAGE_POLL_DELAY_MS, remaining);
   }
 
+  /** Ask an installed pi-usage service for the current provider's exhausted reset time. */
+  async function resolveUsageReset(ctx: ExtensionContext): Promise<number | undefined> {
+    const pending = { controller: new AbortController(), retryAt: Date.now() };
+    waiting = pending;
+    if (ctx.mode === "tui") ctx.ui.setStatus("pi-continuity", "continuity: checking usage reset");
+    const signal = ctx.signal ? AbortSignal.any([pending.controller.signal, ctx.signal]) : pending.controller.signal;
+    try {
+      const resetAt = await queryUsageReset(pi, ctx, signal);
+      if (resetAt === undefined) return undefined;
+      const delayMs = resetAt - Date.now();
+      return delayMs > 0 ? delayMs : undefined;
+    } finally {
+      if (waiting === pending) {
+        waiting = undefined;
+        if (ctx.mode === "tui") ctx.ui.setStatus("pi-continuity", undefined);
+      }
+    }
+  }
+
   /** Wait only while the public abort signal is live, never at settlement. */
   async function waitAtTurnEnd(turn: LastTurn, delayMs: number, status: string, ctx: ExtensionContext): Promise<boolean> {
     const pending = { controller: new AbortController(), retryAt: Date.now() + delayMs };
@@ -290,17 +310,32 @@ export default function piContinuity(pi: ExtensionAPI): void {
             if (last !== turn || ctx.signal?.aborted || !options.enabled) return;
           }
         } else {
-          const pollDelayMs = scheduleUsagePoll(ctx);
-          if (pollDelayMs !== undefined) {
-            const attempt = usagePoll?.attempts ?? 0;
-            turn.usagePoll = true;
-            if (attempt === 1 && ctx.hasUI) ctx.ui.notify(
-              `pi-continuity: usage limit has no reset time; polling every ${USAGE_POLL_DELAY_MS / 60_000} min ` +
-                `for up to ${formatUsageWindow(usagePoll?.windowMs ?? USAGE_POLL_WINDOW_MS)}.`, "warning",
-            );
-            turn.usageWaitCompleted = await waitAtTurnEnd(turn, pollDelayMs,
-              `continuity: usage limit; poll ${attempt}/${usagePoll?.maxAttempts ?? 0} in ${formatDelayMs(pollDelayMs)}`, ctx);
-            if (last !== turn || ctx.signal?.aborted || !options.enabled) return;
+          const resetDelayMs = await resolveUsageReset(ctx);
+          if (last !== turn || turn.inputInterrupted || ctx.signal?.aborted || !options.enabled ||
+            ctx.hasPendingMessages()) return;
+          if (resetDelayMs !== undefined) {
+            if (reserve(reason, ctx)) {
+              const waitMs = resetDelayMs + USAGE_RESET_SLACK_MS;
+              if (ctx.hasUI) ctx.ui.notify(
+                `pi-continuity: usage reset from pi-usage; waiting ${formatDelayMs(waitMs)} before continuing.`, "warning",
+              );
+              turn.usageWaitCompleted = await waitAtTurnEnd(turn, waitMs,
+                `continuity: usage limit; reset in ${formatDelayMs(waitMs)}`, ctx);
+              if (last !== turn || ctx.signal?.aborted || !options.enabled) return;
+            }
+          } else {
+            const pollDelayMs = scheduleUsagePoll(ctx);
+            if (pollDelayMs !== undefined) {
+              const attempt = usagePoll?.attempts ?? 0;
+              turn.usagePoll = true;
+              if (attempt === 1 && ctx.hasUI) ctx.ui.notify(
+                `pi-continuity: usage limit has no reset time; polling every ${USAGE_POLL_DELAY_MS / 60_000} min ` +
+                  `for up to ${formatUsageWindow(usagePoll?.windowMs ?? USAGE_POLL_WINDOW_MS)}.`, "warning",
+              );
+              turn.usageWaitCompleted = await waitAtTurnEnd(turn, pollDelayMs,
+                `continuity: usage limit; poll ${attempt}/${usagePoll?.maxAttempts ?? 0} in ${formatDelayMs(pollDelayMs)}`, ctx);
+              if (last !== turn || ctx.signal?.aborted || !options.enabled) return;
+            }
           }
         }
       }

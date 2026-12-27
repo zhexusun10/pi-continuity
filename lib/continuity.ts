@@ -73,7 +73,7 @@ const PERMANENT_ERROR = [
   /\bx509:/i,
 ];
 const TERMINAL_ACCOUNT_ERROR = /insufficient_quota|quota.?exceeded|out of budget|billing|available balance/i;
-const USAGE_LIMIT_ERROR = /usage.?limit/i;
+const USAGE_LIMIT_ERROR = /usage.?limit|使用上限|使用限额|额度.{0,8}(?:用完|上限|耗尽)|(?:达到|超出).{0,12}(?:限额|配额|额度)|(?:限额|配额|额度).{0,16}(?:重置|用尽|耗尽)|["']?code["']?\s*[:=]\s*["']?(?:1308|1310|1316|1317)(?![0-9])/i;
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
 const WAIT_POLL_MS = 1_000;
 
@@ -138,12 +138,15 @@ export function recoveryReason(message: AssistantMessage): RecoveryReason | unde
     const error = typeof message.errorMessage === "string" ? message.errorMessage.trim() : "";
     if (isContextOverflow(message)) return undefined; // Pi owns compact-and-retry.
     const status = httpErrorStatus(error);
-    if ((status !== undefined && PERMANENT_HTTP_STATUS.has(status)) ||
-      PERMANENT_ERROR.some((pattern) => pattern.test(error))) return undefined;
+    const usageLimit = USAGE_LIMIT_ERROR.test(error);
+    // A 403 that explicitly reports quota/usage exhaustion is a limit, not auth failure.
+    const quotaForbidden = status === 403 && usageLimit;
+    if ((status !== undefined && PERMANENT_HTTP_STATUS.has(status) && !quotaForbidden) ||
+      (PERMANENT_ERROR.some((pattern) => pattern.test(error)) && !quotaForbidden)) return undefined;
     if (retryDelayMs(error) !== undefined) return "usage-limit";
     if (TERMINAL_ACCOUNT_ERROR.test(error)) return undefined;
     // Subscription usage limits without an advertised reset fall back to bounded polling.
-    if (USAGE_LIMIT_ERROR.test(error)) return "usage-limit";
+    if (usageLimit) return "usage-limit";
     if (OUTPUT_TRUNCATION.some((pattern) => pattern.test(error))) return "truncation";
     if ((status !== undefined && ([408, 409, 425, 429].includes(status) || status >= 500)) ||
       isRetryableAssistantError(message) || TRANSIENT_ERROR.some((pattern) => pattern.test(error))) return "stream-error";
