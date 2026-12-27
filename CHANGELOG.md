@@ -1,13 +1,26 @@
 # Changelog
 
-## [Unreleased]
+## [0.6.0] - 2026-12-27
 
 ### Added
 
-- Optional read-only `pi-usage` refresh via `usage:query:v1`. Validate the report and use the latest exhausted chat window for the active provider/model, with a maximum wait of 30 days including slack. Unavailable or unsuitable reports fall back to bounded polling. Model changes and stale contexts cancel the old recovery.
+- Two alternative installs from the same recovery source: standalone `pi-continuity` and `pi-continuity-bundle` with the full `@narumitw/pi-usage@0.73.0` extension. Install only one copy of each extension.
+
+- Configure fallback polling with `--continuity-usage-poll-hours` (default 5, zero disables polling) and `--continuity-usage-poll-minutes` (default 10, must be positive). Both accept decimals.
+- Optional read-only `pi-usage` refresh via `usage:query:v1`. Validate the report and use the latest exhausted chat window for the active provider/model, with a maximum wait of 30 days including slack. Unavailable or unsuitable initial reports fall back to bounded polling. Model changes and stale contexts cancel the old recovery.
+- Recheck pi-usage during a known reset wait at the configured polling interval. Resume early on confirmed capacity across all relevant windows, keep the previous deadline on failed checks, and never extend the original 30-day horizon. Explicit provider cooldowns remain authoritative.
 - Enable or disable lookup independently with `--continuity-usage-lookup=false` or `/pi-continuity usage off|on`.
 - Recognize Chinese GLM `1308/1310/1316-1321` quota errors, Kimi HTTP 403 weekly usage limits, and OpenCode Go `GoUsageLimitError` with retry guidance. Mere 403 quota mentions and account arrears remain terminal; GLM 1316/1317 overage restrictions do not block subscription recovery.
 - Virtual-clock tests for pi-usage happy path, unavailable/rejected/timeout fallback, cancellation, disabled recovery, budget fallback, and quota classification.
+
+### Changed
+
+- Development and CI now test the current npm `latest` Pi release via `npm run pi:latest`. Pi stays host-provided at runtime; direct Pi development pins are removed.
+
+### Removed
+
+- The implicit 20-minute extension after a polling window is exhausted. Every request now uses the same configured window.
+- The obsolete `--continuity-checkpoint-max-chars` flag and `checkpointMaxChars` option. Remove the flag from launch scripts; no replacement is needed.
 
 ## [0.5.0] - 2026-11-13
 

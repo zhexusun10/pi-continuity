@@ -17,6 +17,8 @@ Pi owns provider requests, tool execution, and session persistence. The extensio
 
 ## Integration layers
 
+Both npm editions use the same extension source. The standalone package is dependency-free at runtime. The bundle follows [Pi's package resource rules](https://unpkg.com/@earendil-works/pi-coding-agent@1.12.0/docs/packages.md): it includes the separate pi-usage package and declares its published extension entry alongside pi-continuity. Neither edition bundles host modules. pi-usage's own provider integrations and UI are not controlled by pi-continuity.
+
 ```text
 Pi CLI / coding-agent SDK
   → AgentSession: extensions, projections, recovery, settlement
@@ -27,7 +29,7 @@ CLI TUI/RPC/JSON/print modes load the package normally. SDK applications must lo
 
 A direct core `Agent`/`agentLoop()` has no coding-agent extension host. Core hooks can implement equivalent policies in a separate adapter, but core notification events do not supply persisted entry IDs, projected contexts, or session boundary drafts. This package does not supply that adapter.
 
-The pinned Pi **1.5.2** [extension contract](https://unpkg.com/@earendil-works/pi-coding-agent@1.5.2/dist/core/extensions/types.d.ts) and [core loop](https://unpkg.com/@earendil-works/pi-agent-core@1.5.2/dist/agent-loop.js) document the boundaries used here.
+The host supplies Pi. CI resolves the latest stable Pi release; [Evidence](evidence.md#pi-compatibility) records versioned sources for the extension contract and core loop.
 
 ## Event policy
 
@@ -54,7 +56,7 @@ No readable partial, signature, redacted thinking, tool arguments, or interrupte
 
 Legacy `pi-continuity-checkpoint` / `pi-continuity` custom messages are excluded even when recovery is disabled, zero-budgeted, or fails closed. Boundary cleanup omits their active projected contributions without deleting raw entries. The current projection determines whether a target is already omitted; an earlier content replacement or omission followed by restoration must not prevent cleanup. Earlier boundary drafts are preserved.
 
-`--continuity-checkpoint-max-chars`, `checkpointMaxChars`, and the deprecated partial extraction/limiting helpers remain for compatibility. The flag validates its former upper bound but has no runtime effect. Small helper caps still obey a hard bound, including a zero-length retained tail. `checkpointContent` remains removed.
+The deprecated partial-text helpers remain for API compatibility. They are not used for recovery.
 
 ## Native retry and queued input
 
@@ -62,7 +64,7 @@ Core hard-exits finalized error turns even if `turn_end` requested continuation.
 
 All extension waits run at live `turn_end`, not signal-less settlement. A local controller combines with `ctx.signal`; abort/off/input/reset/shutdown interrupt it. Direct queued work is polled once per second. Known transient errors can pass through this wait and then native backoff, increasing latency relative to Pi alone. Native calls do not themselves increment extension budgets.
 
-Pi 1.5.2 `Agent.continue()` drains queued follow-up input immediately when the transcript ends in an assistant. Omitting that tail too early can cause another old-task request first. On queued/interrupted input after an error, the boundary retains the assistant tail until Pi selects the input; the request-time context hook then drops its broken protocol. No partial is replayed or checkpoint appended. The input hook records interruption before the host's asynchronous enqueue to close that race.
+Pi's `Agent.continue()` drains queued follow-up input immediately when the transcript ends in an assistant. Omitting that tail too early can cause another old-task request first. On queued/interrupted input after an error, the boundary retains the assistant tail until Pi selects the input; the request-time context hook then drops its broken protocol. No partial is replayed or checkpoint appended. The input hook records interruption before the host's asynchronous enqueue to close that race.
 
 Normal tools continue natively without an extra extension turn. A terminating tool tail is rechecked against the settlement projection before continuation. Tools intentionally designed to end with structured output can opt out with `--continuity-tool-tail=false`.
 
@@ -84,7 +86,11 @@ Reject negative, non-finite, unsafe, malformed, scientific-notation, and unsuppo
 
 When explicit guidance is missing and a timed resume remains, `--continuity-usage-lookup=true` (default) allows a best-effort [usage:query:v1 refresh (0.73.0)](https://unpkg.com/@narumitw/pi-usage@0.73.0/docs/api/usage-v1.md) with a 15-second deadline. The optional service owns authentication and provider traffic. Validate both provider IDs, freshness and the report schema. Select the active model group before testing exhaustion; unrelated groups, MCP and spend must not extend a chat wait. Use the latest applicable reset with up to 5 seconds of slack, never more than **30 days** per lookup-based wait. `/pi-continuity usage off` cancels pending integration work independently of ordinary cooldowns and polling.
 
-A disabled or missing service, unavailable result, timeout, invalid report, ambiguous group, missing or too-distant reset, or exhausted timed resume budget falls back to polling every **10 minutes** for at most **5 hours / 30 attempts**. A stale context cancels recovery instead. After a window is exhausted, later windows use **5 h 20 min / 32 attempts**. Polling has its own finite bound and does not consume the total resume cap, but `continuity=false` and `max-resumes=0` disable it. Account exhaustion without valid retry guidance remains terminal. Timers/state do not survive process restart/reload.
+For a known pi-usage reset, `lib/usage-monitor.ts` holds one cancellation scope for the turn and refreshes at `--continuity-usage-poll-minutes` intervals without issuing model requests or consuming resume attempts. Only a newer, complete report covering all observed model windows can shorten the wait or confirm early capacity. Missing counters never imply availability. Updated reset forecasts can also extend the wait, but never move its original 30-day horizon. If the reset is still beyond that horizon, stop there without requesting a continuation. A recheck timeout is bounded by the scheduled retry. Failed rechecks retain that schedule.
+
+Matching `usage:changed:v1` updates are hints only. During sleep a hint can wake one cache-only query per interval; in-flight queries ignore their own notifications. Cache misses do not trigger refreshes or move the periodic check. [pi-usage 0.73.0](https://unpkg.com/@narumitw/pi-usage@0.73.0/docs/api/usage-v1.md) currently returns `cache-miss` for cache-only reads, so detection normally happens at the next scheduled refresh. Remove the listener on every exit. Explicit provider cooldowns bypass this monitor entirely.
+
+A missing or disabled service, unavailable or invalid initial report, initial timeout, ambiguous group, missing or too-distant reset, or exhausted timed resume budget falls back to model polling. A stale context cancels recovery instead. Each request uses one fixed window (`--continuity-usage-poll-hours`, default **5**) and interval (`--continuity-usage-poll-minutes`, default **10**). Decimal values round up to safe whole milliseconds; the interval must be positive and a zero window disables fallback model polling only. Stop at the deadline or `ceil(window / interval)` attempts, whichever comes first. Shorten the last wait to fit. Polling does not consume the resume cap, but `continuity=false` and `max-resumes=0` disable it. Account exhaustion without valid retry guidance remains terminal. Timers/state do not survive process restart/reload.
 
 These are not global provider-call budgets. Native retry can start a fresh batch after fallback, yielding up to `(native retries + 1) × (extension fallbacks + 1)` outer calls for a persistent transient error, excluding provider-internal retries. Normal tool loops and nested calls have their own policies. Use harness deadlines and token/call budgets separately.
 
@@ -92,4 +98,4 @@ These are not global provider-call budgets. Native retry can start a fresh batch
 
 The extension cannot recover a killed process, a never-finalized provider stream, a hung tool, unavailable credentials/credits, hidden decoder state, or content absent from finalized responses. It cannot guarantee task correctness, non-repetition, or benchmark improvement. Other extensions may override boundary decisions; load order is a composition boundary.
 
-Tests use the real Pi 1.5.2 `AgentSession` with in-memory faux responses and no real model APIs. They cover output caps, native-first ordering, bounded unknown/cooldown recovery, immediate cancellation, steering/follow-up races, no prompt injection, raw history/usage, legacy artifact cleanup, prior redactions, and truncated-tool safety. Virtual clocks cover long waits without sleeping for hours. Offline source and tarball loading verify packaging independently of task-quality benchmarks.
+Tests use the real Pi `AgentSession` with in-memory faux responses and no real model APIs. They cover output caps, native-first ordering, bounded unknown/cooldown recovery, immediate cancellation, steering/follow-up races, no prompt injection, raw history/usage, legacy artifact cleanup, prior redactions, and truncated-tool safety. Virtual clocks cover long waits without sleeping for hours. Offline source and tarball loading verify packaging independently of task-quality benchmarks.

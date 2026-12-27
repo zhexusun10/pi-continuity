@@ -26,14 +26,15 @@ test("invalid unknown retry limit also fails closed", async (t) => {
   assert.match(h.errors[0]!, /continuity-unknown-retries/);
 });
 
-test("deprecated checkpoint character limit still validates compatibility", async (t) => {
-  const h = await createHarness({ flags: { "continuity-checkpoint-max-chars": "64001" } });
+test("a zero poll interval fails closed instead of retrying continuously", async (t) => {
+  const h = await createHarness({ flags: { "continuity-usage-poll-minutes": "0" } });
   t.after(h.cleanup);
   h.setResponses([truncated(), fauxAssistantMessage("unused")]);
+  await h.session.prompt("/pi-continuity on");
   await h.session.prompt("Task");
   assert.equal(h.requests.length, 1);
   assert.equal(h.continuations().length, 0);
-  assert.match(h.errors[0]!, /continuity-checkpoint-max-chars/);
+  assert.match(h.errors[0]!, /continuity-usage-poll-minutes/);
 });
 
 test("zero total limit disables injected continuations", async (t) => {

@@ -112,10 +112,9 @@ test("deprecated partial helpers remain compatible", () => {
   assert.match(partial, /reasoning fragment/);
   assert.match(partial, /answer fragment/);
   assert.doesNotMatch(partial, /SECRET_SIGNATURE|REDACTED|ENCRYPTED|RESPONSE_ITEM_ID|UNSAFE_PARTIAL_ARGUMENTS/);
-  assert.equal(DEFAULT_OPTIONS.checkpointMaxChars, DEFAULT_CHECKPOINT_MAX_CHARS);
   const merged = mergePartial("first attempt", "second attempt", 120);
   assert.ok(merged.indexOf("first attempt") < merged.indexOf("second attempt"));
-  const bounded = limitPartial("x".repeat(DEFAULT_CHECKPOINT_MAX_CHARS * 2), DEFAULT_CHECKPOINT_MAX_CHARS);
+  const bounded = limitPartial("x".repeat(DEFAULT_CHECKPOINT_MAX_CHARS * 2));
   assert.equal(bounded.length, DEFAULT_CHECKPOINT_MAX_CHARS);
   assert.match(bounded, /older partial context omitted/);
   assert.equal(limitPartial("discarded", 0), "");

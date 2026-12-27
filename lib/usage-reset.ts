@@ -58,11 +58,14 @@ function validBucket(value: unknown): value is Bucket {
     (item.resetsAt === undefined || Number.isSafeInteger(item.resetsAt));
 }
 
-// The bus can have other listeners. Do not trust even a "ready" offer until it
-// matches the refresh request and the v1 envelope, including the nested report.
-function validatedBuckets(value: unknown, now: number, provider: string): Bucket[] | undefined {
+type ReportSource = "refresh" | "cache";
+
+// Cache-only replies are allowed solely for a matching usage:changed hint.
+function validatedReport(
+  value: unknown, now: number, provider: string, source: ReportSource,
+): { buckets: Bucket[]; capturedAt: number } | undefined {
   const response = asRecord(value);
-  if (!response || response.status !== "ready" || response.source !== "refresh" ||
+  if (!response || response.status !== "ready" || response.source !== source ||
     response.providerId !== provider || typeof response.expiresAt !== "number" ||
     !Number.isSafeInteger(response.expiresAt) || response.expiresAt <= now) return undefined;
   const report = asRecord(response.report);
@@ -76,7 +79,7 @@ function validatedBuckets(value: unknown, now: number, provider: string): Bucket
     (report.notes !== undefined && !strings(report.notes)) ||
     !Array.isArray(report.metrics) || !report.metrics.every(validMetric) ||
     !Array.isArray(report.buckets) || !report.buckets.every(validBucket)) return undefined;
-  return report.buckets;
+  return { buckets: report.buckets, capturedAt: report.capturedAt };
 }
 
 function modelKey(value: string): string {
@@ -121,33 +124,56 @@ function modelBuckets(buckets: Bucket[], model: UsageModel): Bucket[] {
   return [...shared, ...matched];
 }
 
-export function usageResetAt(result: unknown, now: number, model: UsageModel): number | undefined {
-  const buckets = validatedBuckets(result, now, model.provider);
-  if (!buckets) return undefined;
-  let latest: number | undefined;
-  for (const bucket of modelBuckets(buckets, model)) {
-    const { used, limit, remaining, resetsAt } = bucket;
-    if (resetsAt === undefined || resetsAt <= now) continue;
-    if ((used !== undefined && limit !== undefined && limit > 0 && used >= limit) ||
-      (remaining !== undefined && remaining <= 0)) latest = Math.max(latest ?? 0, resetsAt);
-  }
-  // Do not pick a shorter window when a later applicable reset exceeds the cap.
-  return latest !== undefined && latest - now <= MAX_USAGE_RESET_MS ? latest : undefined;
+/** Retain window identities, not the report, credentials or account metadata. */
+export interface UsageSnapshot {
+  capturedAt: number;
+  windows: ReadonlySet<string>;
+  resetAt?: number;
+  /** Every applicable window is either demonstrably open or has a known reset. */
+  complete: boolean;
 }
 
-export type UsageResetResult = number | "stale-context" | undefined;
+function usageSnapshot(result: unknown, now: number, model: UsageModel, source: ReportSource): UsageSnapshot | undefined {
+  const report = validatedReport(result, now, model.provider, source);
+  if (!report) return undefined;
+  const windows = new Set<string>();
+  let latest: number | undefined;
+  let complete = true;
+  for (const bucket of modelBuckets(report.buckets, model)) {
+    const key = JSON.stringify([bucket.groupId, bucket.id]);
+    if (windows.has(key)) return undefined;
+    windows.add(key);
+    const { used, limit, remaining, resetsAt } = bucket;
+    const measured = used !== undefined && limit !== undefined && limit > 0 && used >= 0;
+    const exhausted = (measured && used >= limit) || (remaining !== undefined && remaining <= 0);
+    if (exhausted) {
+      if (resetsAt === undefined || resetsAt <= now) complete = false;
+      else latest = Math.max(latest ?? 0, resetsAt);
+    } else if ((!measured && remaining === undefined) || (limit !== undefined && limit <= 0) ||
+      (used !== undefined && used < 0)) {
+      // Missing counters do not imply quota is available.
+      complete = false;
+    }
+  }
+  if (!windows.size || (latest !== undefined && latest - now > MAX_USAGE_RESET_MS)) return undefined;
+  return { capturedAt: report.capturedAt, windows, resetAt: latest, complete };
+}
 
-/**
- * Ask a live `pi-usage` service for the current provider's report.
- * Returns undefined when no service is installed, the provider is unsupported,
- * the service is unavailable/timed out, or no exhausted bucket has a reset time.
- */
+export function usageResetAt(result: unknown, now: number, model: UsageModel): number | undefined {
+  return usageSnapshot(result, now, model, "refresh")?.resetAt;
+}
+
+export type UsageResetResult = UsageSnapshot | "stale-context" | undefined;
+
+/** A missing or invalid reply is unknown, never evidence of an early refill. */
 export function queryUsageReset(
   pi: Pick<ExtensionAPI, "events">,
   ctx: ExtensionContext,
   signal: AbortSignal,
+  source: ReportSource = "refresh",
+  timeoutMs = USAGE_QUERY_TIMEOUT_MS,
 ): Promise<UsageResetResult> {
-  if (signal.aborted) return Promise.resolve(undefined);
+  if (signal.aborted || timeoutMs <= 0) return Promise.resolve(undefined);
   const session = ctx.sessionManager;
   const sessionId = session.getSessionId();
   const model = ctx.model;
@@ -169,11 +195,11 @@ export function queryUsageReset(
       controller.abort();
     };
     const cancel = () => finish(undefined);
-    timer = setTimeout(() => finish(undefined), USAGE_QUERY_TIMEOUT_MS);
+    timer = setTimeout(() => finish(undefined), Math.min(USAGE_QUERY_TIMEOUT_MS, timeoutMs));
     signal.addEventListener("abort", cancel, { once: true });
     try {
       pi.events.emit("usage:query:v1", {
-        session, sessionId, providerId: model.provider, refresh: true, signal: controller.signal,
+        session, sessionId, providerId: model.provider, refresh: source === "refresh", signal: controller.signal,
         respond(result: unknown) {
           const accepted = open && !offered && !done;
           if (accepted) offered = true;
@@ -187,7 +213,7 @@ export function queryUsageReset(
               if (!current || (reply?.status === "unavailable" && reply.reason === "stale-context")) {
                 return finish("stale-context");
               }
-              finish(usageResetAt(value, Date.now(), model));
+              finish(usageSnapshot(value, Date.now(), model, source));
             } catch { finish(undefined); }
           }, () => { if (accepted && !done) finish(undefined); });
           return accepted;

@@ -23,8 +23,11 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
-      - run: npm ci --ignore-scripts
-      - run: npm run check
-      - run: npm test
-      - run: npm run verify:load
-      - run: npm pack --dry-run
+          cache-dependency-path: |
+            package-lock.json
+            packages/bundle/package-lock.json
+      - run: npm ci --ignore-scripts --omit=peer
+      - name: Test against the current Pi release
+        run: npm run pi:latest
+      - name: Check, pack and load both distributions
+        run: npm run release:check

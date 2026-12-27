@@ -5,9 +5,8 @@ import { setImmediate } from "node:timers/promises";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import {
-  APPROXIMATE_RESET_BUFFER_MS, DEFAULT_OPTIONS, EXTENDED_USAGE_POLL_MAX_ATTEMPTS, EXTENDED_USAGE_POLL_WINDOW_MS,
-  RecoveryBudget, USAGE_POLL_DELAY_MS, USAGE_POLL_MAX_ATTEMPTS, USAGE_POLL_WINDOW_MS, recoveryReason, usageLimitDelayMs,
-  waitForBackoff,
+  APPROXIMATE_RESET_BUFFER_MS, DEFAULT_OPTIONS, RecoveryBudget, USAGE_POLL_DELAY_MS, USAGE_POLL_MAX_ATTEMPTS,
+  USAGE_POLL_WINDOW_MS, parseUsagePollMs, recoveryReason, usageLimitDelayMs, waitForBackoff,
 } from "../lib/continuity.ts";
 import { fakeClock, until } from "./clock.ts";
 import { allText, createHarness } from "./harness.ts";
@@ -51,12 +50,12 @@ for (const errorMessage of [
   });
 }
 
-test("usage-limit polling has a fixed 10-minute schedule within a five-hour window", () => {
+test("usage-limit polling defaults to 10 minutes within a five-hour window", () => {
   assert.equal(USAGE_POLL_DELAY_MS, 10 * 60_000);
   assert.equal(USAGE_POLL_WINDOW_MS, 5 * 60 * 60_000);
   assert.equal(USAGE_POLL_MAX_ATTEMPTS, 30);
-  assert.equal(EXTENDED_USAGE_POLL_WINDOW_MS, 5 * 60 * 60_000 + 20 * 60_000);
-  assert.equal(EXTENDED_USAGE_POLL_MAX_ATTEMPTS, 32);
+  assert.equal(DEFAULT_OPTIONS.usagePollWindowMs, USAGE_POLL_WINDOW_MS);
+  assert.equal(DEFAULT_OPTIONS.usagePollIntervalMs, USAGE_POLL_DELAY_MS);
   for (const error of [
     "Codex error: The usage limit has been reached",
     "You have hit your ChatGPT usage limit (plus plan).",
@@ -209,6 +208,90 @@ test("guidance-less polling gives up after five hours without rewriting the fail
   assert.deepEqual(h.errors, []);
 });
 
+test("poll window and interval accept decimal durations and reject unsafe values", () => {
+  assert.equal(parseUsagePollMs(undefined, "hours"), USAGE_POLL_WINDOW_MS);
+  assert.equal(parseUsagePollMs(undefined, "minutes"), USAGE_POLL_DELAY_MS);
+  assert.equal(parseUsagePollMs("0.0", "hours"), 0);
+  assert.equal(parseUsagePollMs("0.0000001", "hours"), 1);
+  assert.equal(parseUsagePollMs(".5", "hours"), 30 * 60_000);
+  assert.equal(parseUsagePollMs("0.07", "hours"), 252_000);
+  assert.equal(parseUsagePollMs("8760", "hours"), 365 * 86_400_000);
+  assert.equal(parseUsagePollMs("0.5", "minutes"), 30_000);
+  assert.equal(parseUsagePollMs("0.00001", "minutes"), 1);
+  for (const invalid of [false, "", " 1", "-1", "2h", "NaN", "Infinity", "1e4", "9007199254740991"]) {
+    assert.throws(() => parseUsagePollMs(invalid, "hours"), /continuity-usage-poll-hours/);
+    assert.throws(() => parseUsagePollMs(invalid, "minutes"), /continuity-usage-poll-minutes/);
+  }
+  assert.throws(() => parseUsagePollMs("0.0", "minutes"), /continuity-usage-poll-minutes/);
+});
+
+for (const [hours, minutes, delays] of [
+  [undefined, undefined, Array<number>(30).fill(10)],
+  [undefined, "90", [90, 90, 90, 30]],
+  ["0.05", undefined, [3]],
+  ["0.25", undefined, [10, 5]],
+  ["6", undefined, Array<number>(36).fill(10)],
+  ["0.25", "6", [6, 6, 3]],
+  ["0.07", "1.4", [1.4, 1.4, 1.4]],
+  ["0.5", "120", [30]],
+  ["24", "30", Array<number>(48).fill(30)],
+] as const) {
+  test(`same polling schedule after give-up: ${hours ?? "default"} hours / ${minutes ?? "default"} minutes`, async (t) => {
+    const flags: Record<string, string> = {};
+    if (hours !== undefined) flags["continuity-usage-poll-hours"] = hours;
+    if (minutes !== undefined) flags["continuity-usage-poll-minutes"] = minutes;
+    const h = await createHarness({ flags });
+    t.after(h.cleanup);
+    const clock = fakeClock(t);
+    for (let task = 1; task <= 2; task++) {
+      h.setResponses(Array.from({ length: delays.length + 1 }, () => pollError()));
+      const run = h.session.prompt(`Task ${task}`);
+      for (const delayMinutes of delays) {
+        const delay = delayMinutes * 60_000;
+        await until(() => clock.pending() > 0);
+        const requests = h.requests.length;
+        clock.advance(delay - 1);
+        await setImmediate();
+        assert.equal(h.requests.length, requests);
+        clock.advance(1);
+      }
+      await run;
+      assert.equal(clock.pending(), 0);
+      assert.equal(h.requests.length, task * (delays.length + 1));
+      assert.equal(h.continuations().length, task * delays.length);
+    }
+    assert.deepEqual(h.errors, []);
+  });
+}
+
+test("a zero polling window disables only fallback polls, not provider cooldowns", async (t) => {
+  const h = await createHarness({ flags: { "continuity-usage-poll-hours": "0" } });
+  t.after(h.cleanup);
+  const clock = fakeClock(t);
+  h.setResponses([pollError(), usageError(2, "", false), fauxAssistantMessage("done")]);
+  await h.session.prompt("No guidance");
+  assert.equal(h.requests.length, 1);
+  assert.equal(clock.pending(), 0);
+  const run = h.session.prompt("Explicit reset");
+  await until(() => clock.pending() > 0);
+  clock.advance(2 * 60_000);
+  await run;
+  assert.equal(h.requests.length, 3);
+  assert.equal(h.continuations().length, 1);
+  assert.deepEqual(h.errors, []);
+});
+
+test("invalid poll window fails closed instead of falling back to five hours", async (t) => {
+  const h = await createHarness({ flags: { "continuity-usage-poll-hours": "-1" } });
+  t.after(h.cleanup);
+  const clock = fakeClock(t);
+  h.setResponses([pollError()]);
+  await h.session.prompt("Task");
+  assert.equal(h.requests.length, 1);
+  assert.equal(clock.pending(), 0);
+  assert.match(h.errors[0]!, /continuity-usage-poll-hours/);
+});
+
 test("usage-limit polling is bounded by its own window, not the resume cap", async (t) => {
   const h = await createHarness({ flags: { "continuity-max-resumes": "1" } });
   t.after(h.cleanup);
@@ -222,39 +305,6 @@ test("usage-limit polling is bounded by its own window, not the resume cap", asy
   await run;
   assert.equal(h.requests.length, 3);
   assert.equal(h.continuations().length, 2);
-  assert.deepEqual(h.errors, []);
-});
-
-test("an exhausted five-hour window extends later polls to five hours twenty minutes", async (t) => {
-  const h = await createHarness();
-  t.after(h.cleanup);
-  const clock = fakeClock(t);
-
-  h.setResponses([
-    ...Array.from({ length: USAGE_POLL_MAX_ATTEMPTS + 1 }, () => pollError()),
-    fauxAssistantMessage("unused"),
-  ]);
-  const first = h.session.prompt("First task");
-  for (let attempt = 0; attempt < USAGE_POLL_MAX_ATTEMPTS; attempt++) {
-    await until(() => clock.pending() > 0);
-    clock.advance(USAGE_POLL_DELAY_MS);
-  }
-  await first;
-  assert.equal(h.requests.length, USAGE_POLL_MAX_ATTEMPTS + 1);
-  assert.equal(h.continuations().length, USAGE_POLL_MAX_ATTEMPTS);
-
-  h.setResponses([
-    ...Array.from({ length: EXTENDED_USAGE_POLL_MAX_ATTEMPTS + 1 }, () => pollError()),
-    fauxAssistantMessage("done"),
-  ]);
-  const second = h.session.prompt("Second task");
-  for (let attempt = 0; attempt < EXTENDED_USAGE_POLL_MAX_ATTEMPTS; attempt++) {
-    await until(() => clock.pending() > 0);
-    clock.advance(USAGE_POLL_DELAY_MS);
-  }
-  await second;
-  assert.equal(h.requests.length, USAGE_POLL_MAX_ATTEMPTS + EXTENDED_USAGE_POLL_MAX_ATTEMPTS + 2);
-  assert.equal(h.continuations().length, USAGE_POLL_MAX_ATTEMPTS + EXTENDED_USAGE_POLL_MAX_ATTEMPTS);
   assert.deepEqual(h.errors, []);
 });
 

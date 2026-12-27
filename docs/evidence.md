@@ -27,18 +27,18 @@ The original inspection used Pi **1.0.3**, source revision `04b97ef0007ad2d55615
 
 Codex rounded-minute guidance was additionally checked against Pi **1.1.0**, revision `cdaf6c227d4718a72b59ccd02152c9614df44cfc`: [`parseErrorResponse`](https://github.com/earendil-works/pi/blob/cdaf6c227d4718a72b59ccd02152c9614df44cfc/packages/ai/src/api/openai-codex-responses.ts#L1596-L1623) can emit `Try again in ~N min.` from an HTTP reset timestamp. Other in-band stream errors can expose only `Codex error: The usage limit has been reached`, with no reset timestamp. The extension retains a 30-second approximate-minute margin and does not invent reset timestamps for guidance-less errors.
 
-## Current compatibility: Pi 1.5.2
+## Pi compatibility
 
-Development dependencies pin `@earendil-works/pi-ai`, `@earendil-works/pi-agent-core`, and `@earendil-works/pi-coding-agent` to **1.5.2**. Pi modules remain host-provided peers, not bundled runtime dependencies. Test tool schemas use the separately pinned `typebox` development dependency, matching the Pi 1.5.x SDK API.
+Pi modules are host-provided peers, not bundled runtime dependencies. `npm run pi:latest` resolves `@earendil-works/pi-coding-agent` and `@earendil-works/pi-ai` from npm's `latest` tags and reports their installed versions, including the agent's `pi-agent-core`. CI runs that step before validation. The lockfile is a reproducible snapshot, not a runtime constraint.
 
-Inspected published artifacts are version-pinned, not moving `main`:
+The following source links record the inspected **Pi 1.12.0** snapshot, not a requirement to install that release:
 
-- [Extension API and boundary/context contracts](https://unpkg.com/@earendil-works/pi-coding-agent@1.5.2/dist/core/extensions/types.d.ts).
-- [Session projection contracts](https://unpkg.com/@earendil-works/pi-coding-agent@1.5.2/dist/core/session-manager.d.ts).
-- [Agent session recovery and settlement](https://unpkg.com/@earendil-works/pi-coding-agent@1.5.2/dist/core/agent-session.js).
-- [Agent lifecycle and queue selection](https://unpkg.com/@earendil-works/pi-agent-core@1.5.2/dist/agent.js).
-- [Core error hard-exits and truncated-tool execution protection](https://unpkg.com/@earendil-works/pi-agent-core@1.5.2/dist/agent-loop.js).
-- [Native transient error classifier](https://unpkg.com/@earendil-works/pi-ai@1.5.2/dist/utils/retry.js).
+- [Extension API and boundary/context contracts](https://unpkg.com/@earendil-works/pi-coding-agent@1.12.0/dist/core/extensions/types.d.ts).
+- [Session projection contracts](https://unpkg.com/@earendil-works/pi-coding-agent@1.12.0/dist/core/session-manager.d.ts).
+- [Agent session recovery and settlement](https://unpkg.com/@earendil-works/pi-coding-agent@1.12.0/dist/core/agent-session.js).
+- [Agent lifecycle and queue selection](https://unpkg.com/@earendil-works/pi-agent-core@1.12.0/dist/agent.js).
+- [Core error hard-exits and truncated-tool execution protection](https://unpkg.com/@earendil-works/pi-agent-core@1.12.0/dist/agent-loop.js).
+- [Native transient error classifier](https://unpkg.com/@earendil-works/pi-ai@1.12.0/dist/utils/retry.js).
 - [pi-usage read-only usage API v1 (0.73.0)](https://unpkg.com/@narumitw/pi-usage@0.73.0/docs/api/usage-v1.md).
 - pi-usage 0.73.0 [Codex model-specific groups](https://unpkg.com/@narumitw/pi-usage@0.73.0/src/providers/codex.ts) and [selection policy](https://unpkg.com/@narumitw/pi-usage@0.73.0/src/format.ts).
 - [GLM business error codes](https://docs.bigmodel.cn/cn/api/api-code) (provider documentation, not versioned) and [pi-usage 0.73.0 error mapping](https://unpkg.com/@narumitw/pi-usage@0.73.0/src/providers/zai-errors.ts).
@@ -63,19 +63,20 @@ A context edit replaces content or omits a projected contribution without changi
 
 The parser in `lib/retry-delay.ts` is extension policy, not a claim that every provider emits these formats. Synthetic fixtures cover the user-reported `cooldown: ...s`, `h`/`s`/`min`/`miutes`, related aliases, fractions, compounds, explicit fields, and numeric/date Retry-After. Several valid hints use the longest delay. Invalid/unrelated values are not inferred from arbitrary numbers.
 
-A recognized usage limit without valid guidance polls every 10 minutes, initially for at most 5 hours / 30 attempts; after an exhausted window, later windows use 5 h 20 min / 32 attempts. When an installed `pi-usage` service answers `usage:query:v1`, a fresh matching report can supply the latest applicable exhausted chat reset instead (excluding other models, MCP and spend; at most 30 days including the safety margin); no service, unsupported/unavailable results, timeouts, protocol errors, and missing buckets fall back to polling. These are bounded policy windows, not measured provider reset guarantees.
+By default a recognized usage limit without valid guidance polls every 10 minutes for at most 5 hours / 30 attempts per request. Virtual-clock tests cover custom intervals and windows, repeated requests after exhaustion, a shortened last wait, disabled polling and rejection of zero intervals. When an installed `pi-usage` service answers `usage:query:v1`, a fresh matching report can supply the latest applicable exhausted chat reset instead (excluding other models, MCP and spend; at most 30 days including the safety margin); a missing service or unusable initial response falls back to polling. Later failures keep the accepted deadline. These are bounded policy windows, not measured provider reset guarantees.
 
 ## Deterministic validation
 
-The current suite uses a real **Pi 1.5.2 AgentSession** and in-memory faux provider, never real model APIs or credentials:
+The current suite uses a real Pi `AgentSession` and in-memory faux provider, never real model APIs or credentials:
 
 - `tests/extension.test.ts`: at-cap baseline, output shapes, native-first retry, no prompt injection, tool-tail behavior, history/projection safety, legacy cleanup, extension composition, and budgets.
 - `tests/terminated.test.ts`: `terminated`/thrown errors, native-first ordering, bounded fallback, cancellation, raw usage/history, and safe queued input.
 - `tests/error-recovery.test.ts`: generic/missing/unknown errors, independent/shared caps, terminal exclusions, reasoning-only responses, cancellation, and earlier boundary decisions.
 - `tests/usage-limit.test.ts`, `tests/retry-delay.test.ts`, and `tests/usage-reset.test.ts`: virtual long waits, format parsing, rounding, malformed values, no early native 429 retry, zero-duration bounds, polling windows, simulated pi-usage v1 offers, provider/model isolation, independent opt-out, model changes, 30-day boundary, timeout, budget fallback, quota classification, and cancellation. These do not verify live provider accounting.
+- `tests/usage-monitor.test.ts`: simulated seven-day reset with refill after one hour, multi-window checks, moving deadlines, cache-only notifications, bounded timeouts, cancellation and the fixed 30-day horizon. These are deterministic control-flow tests, not live usage-service benchmarks.
 - `tests/live-backoff.test.ts`: SDK abort without advancing the backoff clock, exhausted-native cancellation, steering/follow-up races, no partial/signature/tool-argument injection, and off behavior.
 - `tests/review-regressions.test.ts`: status/cancellation classification, deprecated helper bounds, fail-closed configuration, projection redactions, legacy cleanup, and native truncated-tool continuation after zero/exhausted extension budgets.
-- Isolated offline source/tarball RPC installation and `/pi-continuity` command loading; package manifest review excludes development dependencies, credentials, workspaces, and transcripts.
+- Offline RPC checks load the standalone source and both npm-installed tarballs in isolated configurations. They check that `/pi-continuity` loads exactly once, and that the bundle also registers `/usage` and `/fast`. The package check compares the recovery code to the source tree and checks third-party versions, license files and the absence of bundled Pi host modules. This checks loading, not authenticated provider traffic.
 
 The earlier 138-test pre-release suite used Pi 1.0.3; 0.4.0 recorded 172 tests on Pi 1.5.0. Historical counts are not substitutes for validating the current build. Real-model comparisons would require separate authorization and reporting of models, prompts, budgets, repetitions, and failure accounting.
 

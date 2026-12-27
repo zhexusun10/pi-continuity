@@ -9,26 +9,29 @@ export interface ContinuityOptions {
   enabled: boolean;
   maxResumes: number;
   usageLookup: boolean;
+  usagePollWindowMs: number;
+  usagePollIntervalMs: number;
   streamRetries: number;
   unknownRetries: number;
   streamDelayMs: number;
-  /** @deprecated Retained for option compatibility; checkpoint text is never injected. */
-  checkpointMaxChars: number;
   toolTail: boolean;
 }
 
-/** @deprecated Retained for API/CLI compatibility; checkpoint text is never injected. */
+/** @deprecated Only used by the legacy partial-text helpers. */
 export const DEFAULT_CHECKPOINT_MAX_CHARS = 12_000;
-/** @deprecated Retained for CLI validation compatibility; checkpoint text is never injected. */
-export const MAX_CHECKPOINT_CHARS = 64_000;
+
+// Fallback polling has its own time and attempt limits per user request.
+export const USAGE_POLL_WINDOW_MS = 5 * 3_600_000;
+export const USAGE_POLL_DELAY_MS = 10 * 60_000;
+export const USAGE_POLL_MAX_ATTEMPTS = Math.ceil(USAGE_POLL_WINDOW_MS / USAGE_POLL_DELAY_MS);
 export const DEFAULT_STREAM_RETRIES = 12;
 export const DEFAULT_UNKNOWN_RETRIES = 2;
 export const DEFAULT_STREAM_DELAY_MS = 5_000;
 export const EXTENDED_STREAM_DELAY_MS = 10_000;
 export const DEFAULT_OPTIONS: Readonly<ContinuityOptions> = Object.freeze({
-  enabled: true, maxResumes: 16, usageLookup: true, streamRetries: DEFAULT_STREAM_RETRIES, unknownRetries: DEFAULT_UNKNOWN_RETRIES,
-  streamDelayMs: DEFAULT_STREAM_DELAY_MS,
-  checkpointMaxChars: DEFAULT_CHECKPOINT_MAX_CHARS, toolTail: true,
+  enabled: true, maxResumes: 16, usageLookup: true, toolTail: true,
+  usagePollWindowMs: USAGE_POLL_WINDOW_MS, usagePollIntervalMs: USAGE_POLL_DELAY_MS,
+  streamRetries: DEFAULT_STREAM_RETRIES, unknownRetries: DEFAULT_UNKNOWN_RETRIES, streamDelayMs: DEFAULT_STREAM_DELAY_MS,
 });
 export const MAX_STREAM_DELAY_MS = EXTENDED_STREAM_DELAY_MS;
 export const CONTINUATION_TYPE = "pi-continuity";
@@ -81,24 +84,6 @@ const USAGE_LIMIT_ERROR = /usage.?limit|使用上限|使用限额|额度.{0,8}(?
 const EXPLICIT_403_LIMIT = /\b(?:reached|exceeded|exhausted|hit)\b[^.;\n]{0,64}\busage[ _-]limit\b|usage[ _-]limit[ _-](?:(?:has been|is|was) )?(?:reached|exceeded|exhausted)\b|(?:达到|超出).{0,16}使用(?:上限|限额)/i;
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
 const WAIT_POLL_MS = 1_000;
-
-/**
- * Guidance-less subscription/usage limits (for example a Codex mid-stream
- * "usage limit has been reached" error) carry no reset timestamp. They are
- * retried at this fixed interval until the provider recovers or the window
- * below is exhausted. Polling has its own bound and does not consume the
- * total resume budget.
- *
- * A provider's usage window is commonly 5 h. The first window waits exactly
- * that long. Once a window has been exhausted (the extension gave up), later
- * windows add a buffer so the poll does not stop at the same instant the
- * provider resets.
- */
-export const USAGE_POLL_DELAY_MS = 10 * 60_000;
-export const USAGE_POLL_WINDOW_MS = 5 * 60 * 60_000;
-export const EXTENDED_USAGE_POLL_WINDOW_MS = USAGE_POLL_WINDOW_MS + 20 * 60_000;
-export const USAGE_POLL_MAX_ATTEMPTS = Math.ceil(USAGE_POLL_WINDOW_MS / USAGE_POLL_DELAY_MS);
-export const EXTENDED_USAGE_POLL_MAX_ATTEMPTS = Math.ceil(EXTENDED_USAGE_POLL_WINDOW_MS / USAGE_POLL_DELAY_MS);
 
 /** Backwards-compatible name for provider-independent explicit retry guidance. */
 export function usageLimitDelayMs(error: string): number | undefined {
@@ -227,6 +212,21 @@ export function parseCount(value: boolean | string | undefined, name: string, fa
     throw new Error(`--${name} must be a non-negative integer${unlimited ? " or unlimited" : ""}.`);
   }
   return Number(value);
+}
+
+/** Zero disables the window, but an interval must never produce a tight retry loop. */
+export function parseUsagePollMs(value: boolean | string | undefined, unit: "hours" | "minutes"): number {
+  const window = unit === "hours";
+  if (value === undefined) return window ? USAGE_POLL_WINDOW_MS : USAGE_POLL_DELAY_MS;
+  if (typeof value === "string" && /^(?:\d+(?:\.\d+)?|\.\d+)$/.test(value)) {
+    const amount = Number(value);
+    const scale = window ? 3_600_000 : 60_000;
+    // Avoid an extra millisecond (and potentially another poll) for e.g. 0.07 h.
+    const whole = Math.floor(amount * scale);
+    const ms = whole / scale === amount ? whole : whole + 1;
+    if (Number.isSafeInteger(ms) && (ms > 0 || window)) return ms;
+  }
+  throw new Error(`--continuity-usage-poll-${unit} must be ${window ? "non-negative" : "positive"} decimal ${unit} representable in milliseconds.`);
 }
 
 export function streamDelay(base: number, attempt: number): number {

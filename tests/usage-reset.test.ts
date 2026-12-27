@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
-import type { ExtensionAPI, ExtensionContext, ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
   recoveryReason, USAGE_POLL_DELAY_MS, usageLimitDelayMs,
 } from "../lib/continuity.ts";
@@ -11,48 +11,18 @@ import {
 } from "../lib/usage-reset.ts";
 import { fakeClock, until } from "./clock.ts";
 import { allText, createHarness } from "./harness.ts";
+import { DAY, MODEL, NOW, ready, usageService, windowBucket } from "./usage-service.ts";
 
-const NOW = 1_000_000;
-const MODEL = { provider: "zai", id: "glm" };
-const DAY = 86_400_000;
-
-function ready(buckets: unknown[], providerId = MODEL.provider, now = NOW) {
-  return {
-    status: "ready", providerId, source: "refresh", expiresAt: now + 60_000,
-    report: {
-      providerId, providerName: "Fixture", capturedAt: now, source: "fixture",
-      semantics: { kind: "consumer-subscription", label: "fixture" }, buckets, metrics: [],
-    },
-  };
-}
-
-function windowBucket(delay: number, fields: Record<string, unknown> = {}) {
-  return { id: "five-hour", label: "5-hour window", unit: "percent", remaining: 0, resetsAt: NOW + delay, ...fields };
-}
 const GLM_ERROR =
   "Error: 429: {\"code\":\"1308\",\"message\":\"已达到 5 小时的使用上限。您的限额将在 2026-10-29 02:54:39 重置。\"}";
 
-type UsageRequest = { providerId: string; signal: AbortSignal; respond: (result: unknown) => boolean };
-
-function usageService(
-  handler: (request: UsageRequest) => void,
-  onCall?: () => void,
-): { factory: ExtensionFactory; calls: () => number } {
-  let calls = 0;
-  const factory: ExtensionFactory = (pi: ExtensionAPI) => {
-    pi.events.on("usage:query:v1", (raw: unknown) => {
-      calls++;
-      onCall?.();
-      handler(raw as UsageRequest);
-    });
-  };
-  return { factory, calls: () => calls };
-}
-
 function readyReset(delayMs = 90 * 60_000) {
+  // A fixed reset is an absolute time, not a new delay on every read.
+  let resetsAt: number | undefined;
   return usageService((request) => {
     const now = Date.now();
-    const bucket = windowBucket(delayMs, { used: 100, limit: 100, resetsAt: now + delayMs });
+    resetsAt ??= now + delayMs;
+    const bucket = windowBucket(delayMs, { used: 100, limit: 100, resetsAt });
     const accepted = request.respond(ready([bucket], request.providerId, now));
     assert.equal(accepted, true);
   });
@@ -155,9 +125,9 @@ test("does not let quota wording override auth, safety, terminal, or context err
   );
 });
 
-test("uses an installed pi-usage reset time before falling back to polling", async (t) => {
+test("uses an installed pi-usage reset time even when fallback polling is disabled", async (t) => {
   const service = readyReset();
-  const h = await createHarness({ before: service.factory });
+  const h = await createHarness({ before: service.factory, flags: { "continuity-usage-poll-hours": "0" } });
   t.after(h.cleanup);
   const clock = fakeClock(t);
   h.setResponses([fauxAssistantMessage("partial plan", { stopReason: "error", errorMessage: GLM_ERROR }), fauxAssistantMessage("done")]);
@@ -387,9 +357,11 @@ test("neither permission failures nor explicit cooldowns trigger a usage refresh
   assert.deepEqual(h.errors, []);
 });
 
-test("exhausted resume budget falls back to polling instead of stopping", async (t) => {
+test("exhausted resume budget falls back to the configured poll interval", async (t) => {
   const service = readyReset();
-  const h = await createHarness({ flags: { "continuity-max-resumes": "1" }, before: service.factory });
+  const h = await createHarness({
+    flags: { "continuity-max-resumes": "1", "continuity-usage-poll-minutes": "2.5" }, before: service.factory,
+  });
   t.after(h.cleanup);
   const clock = fakeClock(t);
   h.setResponses([
@@ -402,7 +374,10 @@ test("exhausted resume budget falls back to polling instead of stopping", async 
   clock.advance(90 * 60_000 + USAGE_RESET_SLACK_MS);
   await until(() => h.requests.length === 2 && clock.pending() > 0);
   assert.equal(service.calls(), 1, "do not request a refresh when its result cannot be used");
-  clock.advance(USAGE_POLL_DELAY_MS);
+  clock.advance(150_000 - 1);
+  await setImmediate();
+  assert.equal(h.requests.length, 2);
+  clock.advance(1);
   await run;
   assert.equal(h.requests.length, 3);
   assert.equal(h.continuations().length, 2);
