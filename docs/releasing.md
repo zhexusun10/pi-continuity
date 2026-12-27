@@ -1,6 +1,6 @@
-# Releasing both npm editions
+# Releasing pi-continuity
 
-The repository root builds **pi-continuity**. **pi-continuity-bundle** uses the same recovery files plus an independently registered pi-usage extension. Do not publish the source directories or a local preview. There is no automated publish step.
+Only **pi-continuity** is in scope for 0.6.0. The **pi-continuity-bundle** build is a preview for testing, not a publication target. Keep it on hold until explicitly authorized. Do not publish the source directories or a local preview. There is no automated publish step.
 
 ## Prepare and verify (no publishing)
 
@@ -24,20 +24,18 @@ Record the actual Pi versions in the validation log. `npm ci --ignore-scripts` w
 
 ## Only after explicit publication authorization
 
-For the 0.6.0 artifacts, publish the exact verified files, not the directories:
+Publish only the verified standalone tarball. Never use a wildcard to select artifacts.
 
 ```bash
 npm publish ./dist/pi-continuity-0.6.0.tgz --access public --ignore-scripts
-npm publish ./dist/pi-continuity-bundle-0.6.0.tgz --access public --ignore-scripts
 ```
 
-Authentication or OTP may be required. Never put credentials in the repository or logs. If only one upload succeeds, do not republish that immutable version. Resolve the second package independently.
-
-Confirm the public dist-tags and version integrity for each package, then check installation from the registry:
+Authentication or OTP may be required. Never put credentials in the repository or logs. Confirm the public dist-tag and version integrity before verifying the registry install:
 
 ```bash
+npm view pi-continuity dist-tags
+npm view pi-continuity@0.6.0 dist.integrity
 node scripts/verify-install.mjs npm:pi-continuity@0.6.0
-node scripts/verify-install.mjs npm:pi-continuity-bundle@0.6.0 --bundle
 ```
 
 Tags and GitHub Releases require separate authorization. Do not claim a version is public until the registry confirms it. Gallery indexing and real-model performance are not guaranteed; paid benchmarks also require explicit approval.

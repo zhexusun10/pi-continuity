@@ -17,16 +17,13 @@ These benchmark observations motivate a concrete engineering question: when a re
 
 ## Install
 
-Use the latest stable Pi with Node.js 22.19+ and actionable session boundaries. **Choose one edition.** Both run the same recovery code and use Pi's host modules.
+```bash
+pi install npm:pi-continuity
+```
 
-| Edition | Install | Choose this if… |
-| --- | --- | --- |
-| Standalone | `pi install npm:pi-continuity` | You already have pi-usage or want recovery without any bundled dependencies. |
-| Bundle (from v0.6.0) | `pi install npm:pi-continuity-bundle` | You want recovery and the full [pi-usage](https://www.npmjs.com/package/@narumitw/pi-usage) extension in one install. |
+Use the latest stable Pi with Node.js 22.19+ and actionable session boundaries. Restart Pi or run `/reload`, then check `/pi-continuity status`. To install from GitHub instead, use `pi install git:github.com/zhexusun10/pi-continuity`. SDK users must load and bind the extension to the same `AgentSession` used for model runs.
 
-The bundle also loads pi-usage's UI, `/usage`, `/fast` and provider integrations. It can contact usage services independently of recovery. `/pi-continuity usage off` only stops lookups initiated by pi-continuity. For the standalone edition from GitHub, use `pi install git:github.com/zhexusun10/pi-continuity`.
-
-Run `pi list` before switching. Remove other copies of pi-continuity and pi-usage from the same scope before installing the bundle. Restart Pi or run `/reload`, then check `/pi-continuity status`. SDK users must load and bind the extensions to the same `AgentSession` used for model runs.
+**Optional quota monitoring:** If you want early refill detection and don't already have [pi-usage](https://www.npmjs.com/package/@narumitw/pi-usage), install it separately with `pi install npm:@narumitw/pi-usage` and reload. It is a separate extension with its own UI and provider integrations. Without it, explicit cooldowns and bounded fallback polling still work.
 
 ## What changes?
 
@@ -82,7 +79,7 @@ Exact values wait their stated duration. Approximate `~`, `≈`, `about`, or `ap
 
 Set the window with `--continuity-usage-poll-hours` and the interval with `--continuity-usage-poll-minutes`. Both accept decimals. The last wait is shortened to fit the window: a 15-minute window and a 6-minute interval produce attempts at 6, 12 and 15 minutes if failures are immediate. Set the window to `0` to disable fallback model requests only. The interval also controls pi-usage rechecks. Neither setting overrides an explicit provider cooldown.
 
-**Optional pi-usage reset lookup.** With [`@narumitw/pi-usage`](https://www.npmjs.com/package/@narumitw/pi-usage) loaded separately or through the bundle, pi-continuity requests a read-only refresh over `usage:query:v1` when a recognized usage limit has no valid retry guidance and a timed resume is available. This can cause **pi-usage** to contact the provider's usage service. The standalone edition has no runtime dependencies. Set `--continuity-usage-lookup=false` or run `/pi-continuity usage off` to skip the lookup without disabling cooldown recovery or polling.
+**Optional pi-usage reset lookup.** With [`@narumitw/pi-usage`](https://www.npmjs.com/package/@narumitw/pi-usage) loaded in the same session, pi-continuity requests a read-only refresh over `usage:query:v1` when a recognized usage limit has no valid retry guidance and a timed resume is available. This can cause **pi-usage** to contact the provider's usage service. pi-continuity does not bundle a Pi runtime or pi-usage. Set `--continuity-usage-lookup=false` or run `/pi-continuity usage off` to skip the lookup without disabling cooldown recovery or polling.
 
 Only a fresh report for the current provider can supply a reset. The extension uses the latest exhausted chat window applicable to the selected model, excluding unrelated model groups, MCP and spend. While waiting, it rechecks **usage, not the model**, every `--continuity-usage-poll-minutes` (default 10). A newer report showing capacity in every relevant window lets the task continue early. Updated forecasts can move the deadline in either direction. Failed, stale or incomplete reads keep the previous deadline. Rechecks can contact the provider's usage service but do not spend continuation attempts.
 
@@ -161,7 +158,7 @@ npm run release:check
 pi -e .
 ```
 
-`npm run release:check` runs type checks, tests, offline loading and package checks for both editions. It writes verified tarballs and their SHA-256 checksums to `dist/` without publishing.
+`npm run release:check` runs type checks, tests, offline loading and package checks for the standalone release and an unpublished bundle preview. It writes verified tarballs and their SHA-256 checksums to `dist/` without publishing.
 
 `npm run pi:latest` resolves the npm `latest` tags for the Pi peers in this checkout and prints the versions under test. It does not modify the lockfile or update a global Pi installation. To reproduce the lockfile snapshot instead, use `npm ci --ignore-scripts` without the refresh step.
 
@@ -174,9 +171,6 @@ The repository also contains optional illustration tooling. See [docs/assets.md]
 ```bash
 pi update npm:pi-continuity
 pi remove npm:pi-continuity
-# For the bundle instead:
-pi update npm:pi-continuity-bundle
-pi remove npm:pi-continuity-bundle
 # For GitHub installations:
 pi update git:github.com/zhexusun10/pi-continuity
 pi remove git:github.com/zhexusun10/pi-continuity

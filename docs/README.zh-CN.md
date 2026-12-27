@@ -12,16 +12,13 @@
 
 ## 安装
 
-推荐使用最新稳定版 Pi 和 Node.js 22.19+。两个版本使用相同的恢复代码，由宿主提供 Pi 模块。**请选择一种安装方式，不要重复安装。**
+```bash
+pi install npm:pi-continuity
+```
 
-| 版本 | 安装命令 | 适用场景 |
-| --- | --- | --- |
-| 轻量版 | `pi install npm:pi-continuity` | 已有 pi-usage，或只需要恢复功能，不需要额外依赖。 |
-| 一体化版（从 v0.6.0 开始） | `pi install npm:pi-continuity-bundle` | 希望一次安装完整的 pi-usage 和 pi-continuity。 |
+推荐使用最新稳定版 Pi 和 Node.js 22.19+，Pi 需支持可操作会话边界。安装后重启 Pi 或执行 `/reload`，用 `/pi-continuity status` 确认。也可以改用 GitHub 安装：`pi install git:github.com/zhexusun10/pi-continuity`。SDK 用户应在执行任务的同一个 `AgentSession` 中加载并绑定扩展。
 
-一体化版同时加载 pi-usage 的状态栏、`/usage`、`/fast` 和服务商集成。pi-usage 可能独立发起用量请求；`/pi-continuity usage off` 仅关闭本插件发起的联动查询。GitHub 安装命令 `pi install git:github.com/zhexusun10/pi-continuity` 加载的是轻量版。
-
-切换到一体化版前，先用 `pi list` 检查并移除同一作用域中独立安装的两个扩展。安装后重启 Pi 或执行 `/reload`，用 `/pi-continuity status` 确认。Pi 需支持可操作会话边界；SDK 用户应在执行任务的同一个 `AgentSession` 中加载并绑定扩展。
+**可选额度监测**：本包不内置 pi-usage。如需检测提前恢复的额度，且尚未安装 pi-usage，请运行 `pi install npm:@narumitw/pi-usage` 后重载。它是独立扩展，有自己的界面和服务商集成。不安装也能使用明确冷却时间和有界轮询。
 
 ## 恢复策略
 
@@ -65,7 +62,7 @@ JSON 字段如 `retry_after`、`retryAfterMs`、`cooldown_seconds`、`retry_afte
 
 **轮询设置**：用 `--continuity-usage-poll-hours` 设置总时长，用 `--continuity-usage-poll-minutes` 设置重试间隔，两者均支持小数。每个请求的规则相同，最后一次等待按剩余时间缩短。例如总时长 `0.25` 小时、间隔 `6` 分钟，若每次立即收到限额错误，就会在第 6、12、15 分钟尝试。每次轮询都可能发起真实模型请求。总时长设为 `0` 只关闭兜底模型重试，不影响 pi-usage 复查。服务商明确给出的冷却时间优先，不提前重试。
 
-**可选 pi-usage 集成（默认开启）**：通过一体化版或单独安装加载 [`@narumitw/pi-usage`](https://www.npmjs.com/package/@narumitw/pi-usage) 后，如果错误里没有有效等待时间且还有定时恢复预算，本扩展通过公开事件 `usage:query:v1` 请求只读刷新。这可能由 pi-usage 向服务商查询用量。轻量版本身不引入运行时依赖。使用 `--continuity-usage-lookup=false` 或 `/pi-continuity usage off` 可单独关闭查询，不影响原有冷却等待和轮询，也不修改 pi-usage 自身的设置。
+**可选 pi-usage 集成（默认开启）**：在同一会话中加载 [`@narumitw/pi-usage`](https://www.npmjs.com/package/@narumitw/pi-usage) 后，如果错误里没有有效等待时间且还有定时恢复预算，本扩展通过公开事件 `usage:query:v1` 请求只读刷新。这可能由 pi-usage 向服务商查询用量。pi-continuity 本身不引入运行时依赖。使用 `--continuity-usage-lookup=false` 或 `/pi-continuity usage off` 可单独关闭查询，不影响原有冷却等待和轮询，也不修改 pi-usage 自身的设置。
 
 只接受当前服务商的有效报告，在适用于当前模型且已耗尽的聊天配额中取最晚重置时间，排除其他模型、MCP 和消费额度。**等待时只复查用量，不用模型请求试探**。复查间隔复用 `--continuity-usage-poll-minutes`（默认 10 分钟），不占用续接预算。若新报告确认所有相关配额都已恢复，就提前续接；若重置时间发生变化，则更新等待时间。复查失败、报告过期或信息不全时保留上次计划。
 
@@ -124,7 +121,7 @@ npm run release:check
 pi -e .
 ```
 
-`npm run release:check` 执行类型检查、离线测试、加载验证和双包构建，将验证后的压缩包及 SHA-256 校验值放到 `dist/`，不会自动发布。
+`npm run release:check` 执行类型检查、离线测试、加载验证，并构建正式包与未发布的一体化预览包，将验证后的压缩包及 SHA-256 校验值放到 `dist/`，不会自动发布。
 
 `npm run pi:latest` 按 npm 的 `latest` 标签在当前仓库安装并打印实际测试的 Pi 版本，不改写锁文件，也不升级全局 Pi。若需复现锁文件快照，改用 `npm ci --ignore-scripts` 并跳过刷新步骤。
 
@@ -133,9 +130,6 @@ pi -e .
 ```bash
 pi update npm:pi-continuity
 pi remove npm:pi-continuity
-# 一体化版：
-pi update npm:pi-continuity-bundle
-pi remove npm:pi-continuity-bundle
 # GitHub 安装：
 pi update git:github.com/zhexusun10/pi-continuity
 pi remove git:github.com/zhexusun10/pi-continuity

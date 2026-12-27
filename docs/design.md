@@ -17,7 +17,7 @@ Pi owns provider requests, tool execution, and session persistence. The extensio
 
 ## Integration layers
 
-Both npm editions use the same extension source. The standalone package is dependency-free at runtime. The bundle follows [Pi's package resource rules](https://unpkg.com/@earendil-works/pi-coding-agent@1.12.0/docs/packages.md): it includes the separate pi-usage package and declares its published extension entry alongside pi-continuity. Neither edition bundles host modules. pi-usage's own provider integrations and UI are not controlled by pi-continuity.
+The published standalone package is dependency-free at runtime. The unpublished bundle preview uses the same recovery source and follows [Pi's package resource rules](https://unpkg.com/@earendil-works/pi-coding-agent@1.12.0/docs/packages.md): it includes the separate pi-usage package and declares its published extension entry alongside pi-continuity. Neither edition bundles host modules. pi-usage's own provider integrations and UI are not controlled by pi-continuity.
 
 ```text
 Pi CLI / coding-agent SDK

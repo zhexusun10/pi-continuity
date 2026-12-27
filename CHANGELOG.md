@@ -4,8 +4,6 @@
 
 ### Added
 
-- Two alternative installs from the same recovery source: standalone `pi-continuity` and `pi-continuity-bundle` with the full `@narumitw/pi-usage@0.73.0` extension. Install only one copy of each extension.
-
 - Configure fallback polling with `--continuity-usage-poll-hours` (default 5, zero disables polling) and `--continuity-usage-poll-minutes` (default 10, must be positive). Both accept decimals.
 - Optional read-only `pi-usage` refresh via `usage:query:v1`. Validate the report and use the latest exhausted chat window for the active provider/model, with a maximum wait of 30 days including slack. Unavailable or unsuitable initial reports fall back to bounded polling. Model changes and stale contexts cancel the old recovery.
 - Recheck pi-usage during a known reset wait at the configured polling interval. Resume early on confirmed capacity across all relevant windows, keep the previous deadline on failed checks, and never extend the original 30-day horizon. Explicit provider cooldowns remain authoritative.
